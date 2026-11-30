@@ -1,5 +1,5 @@
 // 추이 계산 (순수 함수)
-import { scoreDay, hasBs } from './scoring.js';
+import { scoreDay, hasBs, blockSize } from './scoring.js';
 import { addDays, monday, monthDays, parse } from './format.js';
 
 // 기록의 버전 정의(없으면 현재 버전, missing 표시)
@@ -14,7 +14,7 @@ export function verOf(d, versions, cur) {
 const isFilled = (o) => o && typeof o === 'object' && Object.keys(o).length > 0;
 export function isCreedOnly(d) {
   if (!d || !(d.creedAt || String(d.a1 || '').trim())) return false;
-  const has = isFilled(d.m) || isFilled(d.b) || isFilled(d.p) || isFilled(d.bt) || isFilled(d.bc) || isFilled(d.bs) || isFilled(d.pm) || isFilled(d.menu)
+  const has = isFilled(d.m) || isFilled(d.b) || isFilled(d.p) || isFilled(d.bt) || isFilled(d.bc) || isFilled(d.bs) || isFilled(d.bx) || isFilled(d.pm) || isFilled(d.menu)
     || (d.tOverride !== null && d.tOverride !== undefined && d.tOverride !== '') || (+d.tAdj || 0) !== 0
     || [d.kcal, d.steps, d.weight, d.drink].some((x) => x !== null && x !== undefined && x !== '')
     || !!String(d.memo || '').trim() || !!String(d.line || '').trim();
@@ -121,7 +121,7 @@ export function categoryTime(rec, curV) {
       }
       const m = d.b && d.b[b.id];
       if (!(m in BLK)) continue;
-      const t = (+b.t || 0) * BLK[m];
+      const t = blockSize(d, V, b) * BLK[m]; // v1.8: 첫·끝 블록은 늘린 크기(bx)
       const c = d.bc && d.bc[b.id];
       if (c != null && names.has(c)) acc.set(c, acc.get(c) + t); else un += t;
     }

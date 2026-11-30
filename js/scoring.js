@@ -7,17 +7,73 @@ export const penOf = (V) => (V && V.pen ? V.pen : DEFAULT_PEN);
 // v1.7: 블록에 카테고리별 T(bs)가 있으면 그 합계, 없으면 예전처럼 집중도(b) × 블록 T
 export const bsSum = (o) => (o && typeof o === 'object' ? Object.values(o).reduce((a, x) => a + (Number.isFinite(+x) ? +x : 0), 0) : 0);
 export const hasBs = (d, id) => !!(d && d.bs && d.bs[id] && typeof d.bs[id] === 'object' && Object.keys(d.bs[id]).length);
-// 블록 하나의 T. 입력이 없으면 null
-export function blockT(d, b) {
+// ---------- v1.8: 첫 블록·끝 블록 늘리기(bx) ----------
+// 하루 기록 bx = { 블록id: 늘린 T }. 그날 버전 블록 목록의 첫 번째·마지막 블록에만 적용(순서 기준).
+// 블록이 하나뿐이면 그 블록은 "끝 블록"으로 보고 뒤쪽(끝 시각)으로 늘린다.
+export const BX_STEP_MIN = 30;   // 1T = 30분
+export const DAY_START_MIN = 240; // 하루 기준 시각 04:00
+export const BX_MAX_UNPARSED = 8; // 시각을 읽을 수 없을 때 블록당 최대
+// 블록의 자리: 'first' | 'last' | null(가운데)
+export function bxEdge(V, bid) {
+  const bl = (V && V.blocks) || [];
+  if (!bl.length) return null;
+  if (bl[bl.length - 1].id === bid) return 'last';
+  if (bl[0].id === bid) return 'first';
+  return null;
+}
+// 그날 그 블록에 늘린 T(첫·끝 블록이 아니면 0)
+export function bxOf(d, V, bid) {
+  if (!d || !d.bx || !bxEdge(V, bid)) return 0;
+  const n = +d.bx[bid];
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+// 그날 블록 크기 = 블록 T + 늘린 T
+export const blockSize = (d, V, b) => (+b.t || 0) + bxOf(d, V, b.id);
+// "06:00–09:00" → { s: 360, e: 540, rest } (분). 끝이 시작보다 이르면 다음 날로 본다. 못 읽으면 null
+const TIME_RE = /(\d{1,2}):(\d{2})\s*[–—\-~〜]\s*(\d{1,2}):(\d{2})/;
+export function parseH(h) {
+  const m = TIME_RE.exec(String(h || ''));
+  if (!m) return null;
+  const s = +m[1] * 60 + +m[2]; let e = +m[3] * 60 + +m[4];
+  if (+m[2] > 59 || +m[4] > 59 || s > 1440 || e > 1440) return null;
+  if (e <= s) e += 1440;
+  return { s, e, at: m.index, len: m[0].length };
+}
+// 그 블록을 더 늘릴 수 있는 최대 T(04:00 한도, 못 읽으면 8)
+export function bxMax(V, b) {
+  const edge = bxEdge(V, b.id);
+  if (!edge) return 0;
+  const p = parseH(b.h);
+  if (!p) return BX_MAX_UNPARSED;
+  const room = edge === 'first' ? p.s - DAY_START_MIN : 1440 + DAY_START_MIN - p.e;
+  return Math.max(0, Math.floor(room / BX_STEP_MIN));
+}
+const hm = (min) => {
+  const nd = min > 1440, x = nd ? min - 1440 : min;
+  return `${String(Math.floor(x / 60)).padStart(2, '0')}:${String(x % 60).padStart(2, '0')}${nd ? '(다음 날)' : ''}`;
+};
+// 블록 시간 표시: 늘린 만큼 첫 블록은 시작을 앞당기고 끝 블록은 끝을 늦춘다. 못 읽으면 "원래 +2T"
+export function blockHours(d, V, b) {
+  const n = bxOf(d, V, b.id), h = String(b.h || '');
+  if (!n) return h;
+  const p = parseH(h);
+  if (!p) return `${h}${h ? ' ' : ''}+${String(n)}T`;
+  const add = n * BX_STEP_MIN;
+  const s = bxEdge(V, b.id) === 'first' ? p.s - add : p.s, e = bxEdge(V, b.id) === 'last' ? p.e + add : p.e;
+  return h.slice(0, p.at) + `${hm(s)}–${hm(e)}` + h.slice(p.at + p.len);
+}
+
+// 블록 하나의 T. 입력이 없으면 null. V를 주면 그날 늘린 크기(bx)로 센다.
+export function blockT(d, b, V = null) {
   if (hasBs(d, b.id)) return bsSum(d.bs[b.id]);
   const m = d.b && d.b[b.id];
-  return m in MARK ? b.t * MARK[m] : null;
+  return m in MARK ? (V ? blockSize(d, V, b) : b.t) * MARK[m] : null;
 }
 
 export function tFromDay(d, V) {
   if (d.tOverride !== null && d.tOverride !== undefined && d.tOverride !== '') return Math.max(0, +d.tOverride);
   let any = false, t = 0;
-  for (const b of V.blocks) { const x = blockT(d, b); if (x !== null) { any = true; t += x; } }
+  for (const b of V.blocks) { const x = blockT(d, b, V); if (x !== null) { any = true; t += x; } }
   return any ? Math.max(0, t + (+d.tAdj || 0)) : null;
 }
 

@@ -30,10 +30,10 @@
   <tbody id="rows"></tbody>
 </table>
 <script type="module">
-import { scoreDay, tFromDay, tMark, scoreSnapshot, applyAuto, itemMark, comboMax, markOf } from './js/scoring.js';
+import { scoreDay, tFromDay, tMark, scoreSnapshot, applyAuto, itemMark, comboMax, markOf, blockSize, blockHours, bxEdge, bxOf, bxMax, parseH } from './js/scoring.js';
 import { logicalToday, monday, addDays } from './js/format.js';
 import { streak, monthStats, virtueRates, verOf, backupReminder, isCreedOnly, virtueRatesCompare, categoryTime, lastSameType, itemStreak, passiveNotes, streakRun } from './js/stats.js';
-import { click as todayClick, input as todayInput, pointerdown as todayDown, pointerup as todayUp, LONG_MS } from './js/screens/today.js';
+import { click as todayClick, input as todayInput, pointerdown as todayDown, pointerup as todayUp, LONG_MS, fitBs } from './js/screens/today.js';
 import { click as impClick } from './js/screens/importer.js';
 import { click as setupClick } from './js/screens/setup.js';
 import { renderCreed, hasCreed } from './js/creed.js';
@@ -762,6 +762,121 @@ run('v17-keep', () => {
   const dd = clone(dayX); dd.bs = {}; applyAuto(dd, N27);
   eq('다른 출처의 자동 값은 다시 계산해도 건드리지 않음', dd.auto, { q: { val: 'o', src: 'other', detail: 1 } });
   eq('bs만 있는 날은 기록한 날', isCreedOnly({ creedAt: 'x', m: {}, b: {}, p: {}, bs: { b1: { A: 1 } } }), false);
+});
+
+// ---------- v1.8: 첫 블록·끝 블록 늘리기 (bx) ----------
+group('v1.8 첫 블록·끝 블록 늘리기');
+// 중립 견본: N27과 같고 블록 h만 시각(06:00–09:00 … 20:30–23:30)
+const HRS = ['06:00–09:00', '09:00–11:30', '11:30–13:00', '13:00–15:30', '15:30–17:30', '17:30–20:30', '20:30–23:30'];
+const X18 = normalizeVersion({ ...clone(N27), id: 'X18', name: '시험 늘리기' });
+X18.blocks.forEach((b, i) => { b.h = HRS[i]; });
+function ctx18(days = {}, V = X18) {
+  const c = fakeCtx(TD, 'N27', days);
+  c.S.data.versions[V.id] = V; c.S.data.settings.cur = V.id;
+  return c;
+}
+const head = (bx, id) => bx.querySelector(`[data-bsmsg="${id}"]`).closest('.h');
+run('v18-calc', () => {
+  const b1 = X18.blocks[0], b4 = X18.blocks[3], b7 = X18.blocks[6];
+  eq('대상: 순서 기준 첫·끝 블록만(가운데 null)', [bxEdge(X18, 'b1'), bxEdge(X18, 'b4'), bxEdge(X18, 'b7')], ['first', null, 'last']);
+  const d = day({ v: 'X18', bx: { b1: 2, b7: 1, b4: 3 } });
+  eq('첫 블록 +2 → 크기 8, 표시 "05:00–09:00"', [blockSize(d, X18, b1), blockHours(d, X18, b1)], [8, '05:00–09:00']);
+  eq('끝 블록 +1 → 크기 6, 표시 "20:30–24:00"', [blockSize(d, X18, b7), blockHours(d, X18, b7)], [6, '20:30–24:00']);
+  eq('가운데 블록의 bx는 무시(크기·표시 그대로)', [blockSize(d, X18, b4), blockHours(d, X18, b4), bxOf(d, X18, 'b4')], [5, '13:00–15:30', 0]);
+  eq('자정 넘김: 끝 블록 +3 → "20:30–01:00(다음 날)"', blockHours(day({ bx: { b7: 3 } }), X18, b7), '20:30–01:00(다음 날)');
+  eq('04:00 한도: 첫 블록 4번까지, 끝 블록 9번까지, 가운데 0', [bxMax(X18, b1), bxMax(X18, b7), bxMax(X18, b4)], [4, 9, 0]);
+  eq('한도 끝 표시: 첫 +4 → "04:00–09:00", 끝 +9 → "20:30–04:00(다음 날)"', [blockHours(day({ bx: { b1: 4 } }), X18, b1), blockHours(day({ bx: { b7: 9 } }), X18, b7)], ['04:00–09:00', '20:30–04:00(다음 날)']);
+  eq('시각 읽기: "06:00–09:00" / "22:00-01:00"(다음 날로) / 못 읽음', [parseH('06:00–09:00'), parseH('22:00-01:00'), parseH('아침')].map((p) => p && [p.s, p.e]), [[360, 540], [1320, 1500], null]);
+  eq('h를 읽을 수 없는 블록(h 없음): 표시는 "+2T", 한도 8T', [blockHours(day({ bx: { b1: 2 } }), T26, T26.blocks[0]), bxMax(T26, T26.blocks[0]), bxMax(T26, T26.blocks[6])], ['+2T', 8, 8]);
+  const XW = normalizeVersion({ ...clone(X18), id: 'XW' }); XW.blocks[0].h = '아침';
+  eq('글자 h("아침")는 시간 그대로 두고 " +2T"만', blockHours(day({ bx: { b1: 2 } }), XW, XW.blocks[0]), '아침 +2T');
+  eq('[온전히] = 늘어난 크기 전부(첫 +2 → 8, 끝 +1 → 6)', tFromDay(day({ v: 'X18', b: { b1: 'o', b7: 'o' }, bx: { b1: 2, b7: 1 } }), X18), 14);
+  eq('[보통] = 늘어난 크기의 절반(8 → 4)', tFromDay(day({ v: 'X18', b: { b1: 't' }, bx: { b1: 2 } }), X18), 4);
+  eq('bs가 있으면 bs 합계', tFromDay(day({ v: 'X18', bs: { b1: { A: 7 } }, bx: { b1: 2 } }), X18), 7);
+  eq('bx 없는 옛 기록 11-23 = 91.83 그대로', snap(scoreDay({ ...REF, v: 'T26' }, T26)), { raw: 88.16, max: 96, T: 23, pen: 0, pct: 91.83 });
+  eq('빈 bx·가운데 블록 bx가 있어도 91.83', [r2(scoreDay({ ...REF, v: 'T26', bx: {} }, T26).pct), r2(scoreDay({ ...REF, v: 'T26', bx: { b3: 4 } }, T26).pct)], [91.83, 91.83]);
+  eq('유효시간 기준(25T = 100%)은 그대로', tMark(25, X18), 1);
+  eq('6콤보: 늘린 블록 안 한 카테고리 8T도 최대값으로 셈', comboMax({ bs: { b1: { A: 8 } } }), 8);
+  const ct = categoryTime([{ d: { b: { b1: 'o', b7: 't' }, bc: { b1: 'A' }, bx: { b1: 2, b7: 1 } }, V: X18 }], X18);
+  eq('카테고리별 유효시간(칩 없는 블록): 늘린 크기로 b1 A 8, b7 미분류 3', ct.map((c) => [c.id, c.t]), [['A', 8], ['B', 0], ['C', 0], [null, 3]]);
+  eq('bx만 있는 날도 기록한 날', isCreedOnly({ creedAt: 'x', m: {}, b: {}, p: {}, bx: { b1: 1 } }), false);
+});
+run('v18-ui', () => {
+  const ctx = ctx18();
+  const d = () => ctx.S.data.days[TD];
+  const press = (id, dir) => todayClick({ dataset: { bx: id, dir: String(dir) } }, ctx);
+  let bx = view(ctx);
+  eq('버튼은 첫·끝 블록 머리에만(가운데 없음), 처음엔 [+30분]만', [bx.querySelectorAll('[data-bx]').length, !!head(bx, 'b1').querySelector('[data-bx="b1"][data-dir="1"]'), !!head(bx, 'b7').querySelector('[data-bx="b7"][data-dir="1"]'), bx.querySelectorAll('[data-dir="-1"]').length, [...bx.querySelectorAll('[data-bx]')].map((e) => e.textContent)], [2, true, true, 0, ['+30분', '+30분']]);
+  press('b1', 1); press('b1', 1); press('b7', 1);
+  eq('누르면 bx에 1T씩', d().bx, { b1: 2, b7: 1 });
+  bx = view(ctx);
+  const h1 = head(bx, 'b1'), h7 = head(bx, 'b7');
+  eq('머리 표시: "05:00–09:00" 8T / "20:30–24:00" 6T, 합계 0 / 8T', [h1.firstChild.textContent, h1.querySelector('small').textContent.startsWith('8T · '), h1.querySelector('.bsum').textContent, h7.firstChild.textContent, h7.querySelector('small').textContent.startsWith('6T · ')], ['05:00–09:00', true, '합계 0 / 8T', '20:30–24:00', true]);
+  eq('늘린 뒤 [−30분]이 보임', [!!h1.querySelector('[data-dir="-1"]'), !!h7.querySelector('[data-dir="-1"]')], [true, true]);
+  press('b1', 1); press('b1', 1); press('b1', 1);
+  eq('04:00 한도: 첫 블록은 4번까지(5번째는 무시)', d().bx.b1, 4);
+  for (let i = 0; i < 10; i++) press('b7', 1);
+  eq('끝 블록은 9번까지', d().bx.b7, 9);
+  press('b4', 1);
+  eq('가운데 블록 id로 눌러도 무시', d().bx.b4, undefined);
+  const ctx2 = ctx18();
+  const d2 = () => ctx2.S.data.days[TD];
+  const tap = (b, c, n = 1) => { for (let i = 0; i < n; i++) todayClick({ dataset: { bs: b, cat: c } }, ctx2); };
+  todayClick({ dataset: { bx: 'b1', dir: '1' } }, ctx2); todayClick({ dataset: { bx: 'b1', dir: '1' } }, ctx2);
+  tap('b1', 'A', 7);
+  eq('칩 합계 상한 = 늘어난 크기(6+2 = 8): 7까지 들어감', d2().bs.b1, { A: 7 });
+  todayClick({ dataset: { bsrest: 'b1' } }, ctx2);
+  eq('[남은 T 채우기] = 늘어난 크기까지(A 8)', [d2().bs.b1, tFromDay(d2(), X18)], [{ A: 8 }, 8]);
+  tap('b1', 'B');
+  eq('8T 넘는 누름은 무시', d2().bs.b1, { A: 8 });
+  eq('6콤보 자동: 늘린 블록 A 8T → ○', d2().auto.i9a.val, 'o');
+  todayClick({ dataset: { bx: 'b1', dir: '-1' } }, ctx2);
+  eq('[−30분]: 칩 합계(8)가 새 크기(7)를 넘으면 안 줄임', d2().bx, { b1: 2 });
+  ctx2.S.data.days[TD].bs.b1 = { A: 7 };
+  todayClick({ dataset: { bx: 'b1', dir: '-1' } }, ctx2);
+  eq('칩 합계가 새 크기 이하면 줄어듦(2 → 1)', d2().bx, { b1: 1 });
+  todayClick({ dataset: { bx: 'b1', dir: '-1' } }, ctx2);
+  eq('[−30분]이 막힘(7 > 6)', d2().bx, { b1: 1 });
+  ctx2.S.data.days[TD].bs.b1 = { A: 5 };
+  todayClick({ dataset: { bx: 'b1', dir: '-1' } }, ctx2);
+  eq('0이 되면 bx가 사라지고 [−30분]도 숨김', ['bx' in d2(), !!head(view(ctx2), 'b1').querySelector('[data-dir="-1"]')], [false, false]);
+  const ctx3 = ctx18({}, T26); ctx3.S.data.settings.cur = 'T26';
+  todayClick({ dataset: { bx: 'b7', dir: '1' } }, ctx3);
+  const b3 = view(ctx3);
+  eq('칩 없는 버전도 첫·끝 블록 머리에 버튼, h 못 읽으면 "+1T"', [b3.querySelectorAll('[data-bx][data-dir="1"]').length, head(b3, 'b7').firstChild.textContent, head(b3, 'b7').querySelector('small').textContent.startsWith('6T · ')], [2, '+1T', true]);
+  for (let i = 0; i < 9; i++) todayClick({ dataset: { bx: 'b7', dir: '1' } }, ctx3);
+  eq('h 못 읽으면 블록당 최대 8T', ctx3.S.data.days[TD].bx.b7, 8);
+});
+run('v18-one', () => {
+  const ONE = normalizeVersion({ ...clone(X18), id: 'ONE', categories: [] });
+  ONE.blocks = [{ id: 'z1', h: '09:00–18:00', n: '하루', t: 14 }];
+  const ctx = ctx18({}, ONE);
+  let bx = view(ctx);
+  eq('블록 1개 버전: 그 블록이 첫·끝 둘 다 → 버튼은 한 벌(뒤로 늘림)', [bxEdge(ONE, 'z1'), bx.querySelectorAll('[data-bx][data-dir="1"]').length], ['last', 1]);
+  todayClick({ dataset: { bx: 'z1', dir: '1' } }, ctx); todayClick({ dataset: { bx: 'z1', dir: '1' } }, ctx);
+  bx = view(ctx);
+  eq('끝 시각만 늦춤 "09:00–19:00", 한도 다음 날 04:00(20번)', [head(bx, 'z1').firstChild.textContent, bxMax(ONE, ONE.blocks[0])], ['09:00–19:00', 20]);
+  eq('[온전히] = 14 + 2', tFromDay({ ...ctx.S.data.days[TD], b: { z1: 'o' } }, ONE), 16);
+});
+run('v18-fill', () => {
+  const days = { '2026-11-24': { date: '2026-11-24', v: 'X18', type: 'weekday', m: {}, b: {}, p: {}, bx: { b1: 2, b7: 1 }, bs: { b1: { A: 5, B: 3 }, b2: { B: 5 }, b7: { C: 6 } } } };
+  const ctx = ctx18(days);
+  todayClick({ dataset: { bsfill: '2026-11-24' } }, ctx);
+  const d = ctx.S.data.days[TD];
+  eq('[지난 평일과 같게 채우기]: bx는 복사 안 함', 'bx' in d, false);
+  eq('기본 크기를 넘는 bs는 큰 카테고리부터 잘라 넣음(b1 A5 B3 → A3 B3, b7 C6 → C5)', d.bs, { b1: { A: 3, B: 3 }, b2: { B: 5 }, b7: { C: 5 } });
+  eq('fitBs: 큰 것부터, 같으면 앞의 것부터, 0이 되면 빠짐', [fitBs({ A: 2, B: 4, C: 1 }, 3), fitBs({ A: 3, B: 3 }, 5), fitBs({ A: 1 }, 0), fitBs({ A: 2 }, 6)], [{ A: 2, C: 1 }, { A: 2, B: 3 }, {}, { A: 2 }]);
+});
+await runA('v18-keep', async () => {
+  const dayX = { date: '2026-11-25', v: 'X18', m: {}, b: { b1: 'o' }, p: {}, bx: { b1: 2, b7: 1 }, at: '2026-11-25T10:00:00Z' };
+  const bk = readImport(JSON.stringify({ app: 'jagyeongmun', schema: 1, current: 'X18', versions: { X18: clone(X18) }, days: { '2026-11-25': dayX }, weeks: {}, months: {} }));
+  eq('백업 가져오기: bx 그대로', planMerge({ versions: {}, days: {}, weeks: {}, months: {} }, bk).put.days[0].bx, { b1: 2, b7: 1 });
+  const art = readImport({ version: 'X18', days: { '2026-11-25': dayX }, weeks: {}, months: {} });
+  eq('아티팩트 가져오기: bx 그대로', planMerge({ versions: { X18 }, days: {}, weeks: {}, months: {} }, art).put.days[0].bx, { b1: 2, b7: 1 });
+  eq('버전 전환(retagDay): bx 그대로', retagDay(clone(dayX), N27).bx, { b1: 2, b7: 1 });
+  const ctx = ctx18({ [TD]: { ...clone(dayX), date: TD } });
+  await setupClick({ dataset: { usever: 'N27' } }, ctx);
+  eq('[이 버전 사용]으로 오늘 v가 바뀌어도 bx 그대로, 새 버전에서도 첫·끝 블록이면 적용([온전히] b1 6+2)', [ctx.S.data.days[TD].v, ctx.S.data.days[TD].bx, tFromDay(ctx.S.data.days[TD], N27)], ['N27', { b1: 2, b7: 1 }, 8]);
 });
 
 // 사용자 사명서(docs\seed-2026-beta.json)로 확인: 프로젝트 폴더 전체를 열었을 때만(앱 폴더만 열면 건너뜀)

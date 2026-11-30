@@ -1,5 +1,5 @@
 // 오늘 화면
-import { scoreDay, tMark, penOf, markOf, itemMark, applyAuto, comboMax, bsSum, hasBs } from '../scoring.js';
+import { scoreDay, tMark, penOf, markOf, itemMark, applyAuto, comboMax, bsSum, hasBs, blockSize, blockHours, bxEdge, bxOf, bxMax } from '../scoring.js';
 import { sealSVG } from '../charts.js';
 import { backupReminder, itemStreak, lastSameType } from '../stats.js';
 import { renderCreed, hasCreed } from '../creed.js';
@@ -56,8 +56,27 @@ function catChips(V, d, b) {
     return `<button type="button" class="cat${n ? ' has' : ''}" data-bs="${esc(b.id)}" data-cat="${esc(c.id)}" aria-label="${esc(c.id)} ${esc(c.n)} ${fmtH(n)}T"><b>${esc(c.id)}${n ? ` <i>${fmtH(n)}</i>` : ''}</b><small>${esc(c.n)}</small></button>`;
   }).join('')}</div>`;
 }
-// 그날 블록 T(bs 합계 또는 집중도 × T, 입력 없으면 0)
-const blkNow = (d, b) => (hasBs(d, b.id) ? bsSum(d.bs[b.id]) : (({ o: 1, t: 0.5, x: 0 })[(d.b || {})[b.id]] ?? 0) * b.t);
+// 그날 블록 T(bs 합계 또는 집중도 × 블록 크기, 입력 없으면 0). v1.8: 크기 = 블록 T + 늘린 T(bx)
+const blkNow = (d, V, b) => (hasBs(d, b.id) ? bsSum(d.bs[b.id]) : (({ o: 1, t: 0.5, x: 0 })[(d.b || {})[b.id]] ?? 0) * blockSize(d, V, b));
+// v1.8 블록 머리: 시간(늘린 만큼), 크기·이름, (칩 버전) 합계, 잠깐 알림, 첫·끝 블록이면 [+30분][−30분]
+function blkHead(d, V, b, cats) {
+  const size = blockSize(d, V, b), edge = bxEdge(V, b.id), n = bxOf(d, V, b.id);
+  const dir = edge === 'first' ? '앞으로' : '뒤로';
+  const bxb = edge ? `<span class="bxb" role="group" aria-label="블록 시간 ${dir} 늘리기"><button type="button" class="bxbtn" data-bx="${esc(b.id)}" data-dir="1" aria-label="${dir} 30분 늘리기">+30분</button>${n ? `<button type="button" class="bxbtn" data-bx="${esc(b.id)}" data-dir="-1" aria-label="30분 줄이기">−30분</button>` : ''}</span>` : '';
+  return `<div class="h">${esc(blockHours(d, V, b))}<small>${fmt1(size)}T · ${esc(b.n)}</small>${cats ? `<small class="bsum">합계 ${fmtH(blkNow(d, V, b))} / ${fmtH(size)}T</small>` : ''}<small class="bsmsg" data-bsmsg="${esc(b.id)}" role="status"></small>${bxb}</div>`;
+}
+// [지난 ○○과 같게 채우기]: 복사한 bs가 기본 크기를 넘으면 큰 카테고리부터 줄여 기본 크기에 맞춘다(같으면 앞의 것부터)
+export function fitBs(o, cap) {
+  const x = { ...o };
+  let over = bsSum(x) - cap;
+  while (over > 1e-9 && Object.keys(x).length) {
+    const k = Object.keys(x).reduce((a, c) => ((+x[c] || 0) > (+x[a] || 0) ? c : a));
+    const cut = Math.min(over, +x[k] || 0);
+    x[k] = (+x[k] || 0) - cut; over -= cut;
+    if (!(x[k] > 1e-9)) delete x[k];
+  }
+  return x;
+}
 // 연속 기록 문구: "연속 5 · 최장 12", 보류 중이면 "연속 2 (보류) · 최장 12"
 function streakTxt(S, ctx, it, cur) {
   const vers = S.data.versions, cv = ctx.curV();
@@ -121,17 +140,17 @@ export function render(ctx) {
             h += `<p class="note" style="margin:6px 0 0">카테고리 칩을 누를 때마다 ${st === 1 ? '1T(30분)' : '0.5T(15분)'}씩 더합니다. 잘못 누른 칩은 길게 누르면 0이 됩니다. 칩을 안 쓴 블록은 온전히 = 전부, 보통 = 절반, 미흡 = 0으로 셉니다. 한 일은 적고 싶을 때만(선택).</p>
             ${src ? `<div class="chips"><button type="button" class="chip" data-bsfill="${esc(src)}">지난 ${esc(tname)}${josaGwa(tname)} 같게 채우기</button><span class="note">카테고리와 T 복사 (${+src.slice(5, 7)}/${+src.slice(8)})</span></div>` : ''}
             <div class="blocks">${V.blocks.map((b) => {
-              const has = hasBs(d, b.id), now = blkNow(d, b), rest = b.t - now;
+              const has = hasBs(d, b.id), now = blkNow(d, V, b), rest = blockSize(d, V, b) - now;
               const btns = has
                 ? `<div class="lv" role="group" aria-label="빠른 입력"><button type="button" class="lvb lv-rest" data-bsrest="${esc(b.id)}"${rest > 1e-9 ? '' : ' disabled'}>남은 T 채우기</button><button type="button" class="lvb lv-clr" data-bsclr="${esc(b.id)}">지우기</button></div>`
                 : lvBtns(b);
-              return `<div class="blk wc"><div class="h">${esc(b.h)}<small>${fmt1(b.t)}T · ${esc(b.n)}</small><small class="bsum">합계 ${fmtH(now)} / ${fmtH(b.t)}T</small><small class="bsmsg" data-bsmsg="${esc(b.id)}" role="status"></small></div>${btns}
+              return `<div class="blk wc${bxEdge(V, b.id) ? ' bxe' : ''}">${blkHead(d, V, b, true)}${btns}
               ${catChips(V, d, b)}
               <input class="in" data-btext="${esc(b.id)}" placeholder="한 일 (선택)${b.ex ? ' · 예: ' + esc(b.ex) : ''}" value="${esc((d.bt || {})[b.id] || '')}" aria-label="${esc(b.h)} 한 일 (선택)"></div>`;
             }).join('')}</div>`;
           } else {
           h += `<p class="note" style="margin:6px 0 0">시간대마다 한 일을 적고 집중도를 고르세요. 온전히 = 전부, 보통 = 절반, 미흡 = 0으로 셉니다.</p>
-          <div class="blocks">${V.blocks.map((b) => `<div class="blk"><div class="h">${esc(b.h)}<small>${fmt1(b.t)}T · ${esc(b.n)}</small></div>
+          <div class="blocks">${V.blocks.map((b) => `<div class="blk${bxEdge(V, b.id) ? ' bxe' : ''}">${blkHead(d, V, b, false)}
             <input class="in" data-btext="${esc(b.id)}" placeholder="${esc(b.ex || '한 일')}" value="${esc((d.bt || {})[b.id] || '')}" aria-label="${esc(b.h)} 한 일">
             ${lvBtns(b)}</div>`).join('')}</div>`;
           }
@@ -215,7 +234,8 @@ export function click(t, ctx) {
     S.lpIgnore = 0;
     const d0 = ctx.getDay(S.cur), { V } = ctx.verOfDay(d0), b = V.blocks.find((x) => x.id === ds.bs); if (!b) return;
     const st = stepOf(V), o = (d0.bs || {})[b.id] || {};
-    if (bsSum(o) + st > b.t + 1e-9) { capMsg(b); return; }
+    const size = blockSize(d0, V, b);
+    if (bsSum(o) + st > size + 1e-9) { flash(b.id, `이 블록은 ${fmtH(size)}T까지입니다`); return; }
     ctx.editDay((d) => {
       d.bs = { ...(d.bs || {}) };
       const x = { ...(d.bs[b.id] || {}) }, v = +x[ds.cat] || 0;
@@ -229,7 +249,7 @@ export function click(t, ctx) {
     ctx.editDay((d) => {
       const { V } = ctx.verOfDay(d), b = V.blocks.find((x) => x.id === ds.bsrest);
       if (!b || !hasBs(d, b.id)) return;
-      const x = { ...d.bs[b.id] }, rest = b.t - bsSum(x), last = Object.keys(x).pop();
+      const x = { ...d.bs[b.id] }, rest = blockSize(d, V, b) - bsSum(x), last = Object.keys(x).pop();
       if (!(rest > 1e-9)) return;
       const v = +x[last] || 0; delete x[last]; x[last] = v + rest;
       d.bs = { ...d.bs, [b.id]: x };
@@ -242,8 +262,27 @@ export function click(t, ctx) {
     const src = S.data.days[ds.bsfill]; if (!src || !src.bs) return;
     ctx.editDay((d) => {
       const { V } = ctx.verOfDay(d); d.bs = {};
-      for (const b of V.blocks) if (hasBs(src, b.id)) { d.bs[b.id] = { ...src.bs[b.id] }; if (d.b) delete d.b[b.id]; }
+      // v1.8: bx는 복사하지 않고, 기본 크기(블록 T)를 넘는 bs는 잘라 넣는다
+      for (const b of V.blocks) if (hasBs(src, b.id)) { const x = fitBs(src.bs[b.id], +b.t || 0); if (!Object.keys(x).length) continue; d.bs[b.id] = x; if (d.b) delete d.b[b.id]; }
       if (!filled(d.bs)) delete d.bs;
+      applyAuto(d, V);
+    });
+    return;
+  }
+  if (ds.bx) {
+    // v1.8: 첫·끝 블록 늘리기/줄이기(1T = 30분)
+    const d0 = ctx.getDay(S.cur), { V } = ctx.verOfDay(d0), b = V.blocks.find((x) => x.id === ds.bx);
+    if (!b || !bxEdge(V, b.id)) return;
+    const n = bxOf(d0, V, b.id), up = +ds.dir > 0;
+    if (up && n + 1 > bxMax(V, b)) { flash(b.id, '더 늘릴 수 없습니다'); return; }
+    if (!up) {
+      if (n <= 0) return;
+      if (hasBs(d0, b.id) && bsSum(d0.bs[b.id]) > blockSize(d0, V, b) - 1 + 1e-9) { flash(b.id, '먼저 칩을 줄여 주세요'); return; }
+    }
+    ctx.editDay((d) => {
+      const bx = { ...(d.bx || {}) }, k = n + (up ? 1 : -1);
+      if (k > 0) bx[b.id] = k; else delete bx[b.id];
+      if (Object.keys(bx).length) d.bx = bx; else delete d.bx;
       applyAuto(d, V);
     });
     return;
@@ -279,9 +318,10 @@ function clearCat(d, bid, cat) {
   if (Object.keys(x).length) d.bs[bid] = x; else delete d.bs[bid];
   if (!Object.keys(d.bs).length) delete d.bs;
 }
-function capMsg(b) {
-  const e = document.querySelector(`[data-bsmsg="${CSS.escape(b.id)}"]`); if (!e) return;
-  e.textContent = `이 블록은 ${fmtH(b.t)}T까지입니다`;
+// 블록 머리에 잠깐(2초) 알림
+function flash(bid, txt) {
+  const e = document.querySelector(`[data-bsmsg="${CSS.escape(bid)}"]`); if (!e) return;
+  e.textContent = txt;
   clearTimeout(e._t); e._t = setTimeout(() => { e.textContent = ''; }, 2000);
 }
 export const LONG_MS = 500;
