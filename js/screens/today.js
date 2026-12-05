@@ -4,15 +4,19 @@ import { sealSVG } from '../charts.js';
 import { backupReminder, itemStreak, lastSameType } from '../stats.js';
 import { renderCreed, hasCreed } from '../creed.js';
 import { esc, fmt1, fmt2, parse, addDays, monday, WD, hhmm } from '../format.js';
+import { DAYTYPES, typeLabel, isReduced, guideOf, presetInto, dropPre, hasDayTypes } from '../daytypes.js';
 
-export const DAYTYPES = [['weekday', '평일'], ['weekend', '주말'], ['family', '가족·행사'], ['trip', '출장·여행']];
+export { DAYTYPES };
 
 // auto: 직접 누른 값이 없을 때 보이는 자동 값(작은 "자동" 표시)
-function markBtns(id, val, allowNa, auto = null) {
+// pre: 프리셋이 넣은 "–"(흐린 점선, 접근성 이름 "오늘 유형에서 제외")
+function markBtns(id, val, allowNa, auto = null, pre = false) {
   const on = (k) => val === k || (!val && auto === k);
-  const b = (k, l, c, al) => `<button type="button" class="mk ${c}${!val && auto === k ? ' auto' : ''}" data-mark="${id}" data-val="${k}" aria-pressed="${on(k)}" aria-label="${al}${!val && auto === k ? ' (자동)' : ''}">${l}</button>`;
+  const b = (k, l, c, al) => `<button type="button" class="mk ${c}${!val && auto === k ? ' auto' : ''}${pre && k === 'na' ? ' pre' : ''}" data-mark="${id}" data-val="${k}" aria-pressed="${on(k)}" aria-label="${pre && k === 'na' ? '오늘 유형에서 제외' : al + (!val && auto === k ? ' (자동)' : '')}">${l}</button>`;
   return `<div class="marks">${b('o', '○', '', '잘 지킴')}${b('t', '△', 'half', '절반')}${b('x', '✕', 'zero', '못 지킴')}${allowNa ? b('na', '–', 'na', '오늘 해당 없음') : ''}</div>`;
 }
+// v1.9 가이드 문구: "주말: 주말 계획 한 줄이면 ○"
+const guideTxt = (V, d, id) => { const g = guideOf(V, d.type, id); return g ? `<small class="guide">${esc(typeLabel(V, d.type))}: ${esc(g)}</small>` : ''; };
 
 export function focusOf(S, date) { const w = S.data.weeks[monday(date)]; return (w && w.focus) || null; }
 
@@ -109,13 +113,14 @@ export function render(ctx) {
     ${retagBand(ctx, d, missing)}
     ${creedCard(S, d, ctx.curV())}
     ${hasA1(V) || hasA1(ctx.curV()) ? `<label class="f a1in">오늘의 A1 (꼭 해야 할 중요한 일 하나)<input class="in" data-a1="1" value="${esc(d.a1 || '')}" enterkeyhint="done"></label>` : ''}
-    <div class="chips" role="group" aria-label="날 유형">${DAYTYPES.map(([k, l]) => `<button type="button" class="chip" data-type="${k}" aria-pressed="${d.type === k}">${l}</button>`).join('')}</div>`;
+    <div class="chips" role="group" aria-label="날 유형">${DAYTYPES.map(([k]) => `<button type="button" class="chip" data-type="${k}" aria-pressed="${d.type === k}">${esc(typeLabel(V, k))}</button>`).join('')}</div>
+    ${d.type !== 'weekday' && isReduced(V, d.type) ? `<p class="note reduced" id="redTxt">축소 채점 · 만점 ${fmt1(s.max)} → 100 환산</p>` : ''}`;
   if (missing) h += `<div class="banner warn">버전 정의 없음: 이 기록의 사명서 버전(${esc(d.v || '없음')})이 이 기기에 없어 현재 버전으로 채점했습니다. 설정에서 그 버전을 가져오면 원래 기준으로 보입니다.</div>`;
   h += `<div class="hero"><div>${sealSVG(s, V, focus)}</div><div class="side">
     <p>오늘 점수 <b id="pctTxt">${fmt1(s.pct)}</b>점 <span class="note" id="rawTxt">(${fmt2(s.raw)} / ${fmt2(s.max)}${s.pen ? ` · Passive −${s.pen}` : ''})</span></p>
     <p>유효시간 <b id="tTxt">${s.T === null ? '미입력' : fmt1(s.T) + 'T'}</b> <span class="note">${V.tScale.length ? V.tScale[0][0] + 'T = ' + Math.round(V.tScale[0][1] * 100) + '%' : ''}</span></p>
     <div class="focus">${fv ? `이번 주 집중 덕목 <b>${esc(fv.name)}</b>${fv.model ? ' · ' + esc(fv.model) : ''}` : '이번 주 집중 덕목이 없습니다.'} <button type="button" class="chip" data-gotab="setup">바꾸기</button></div>
-    ${d.type !== 'weekday' ? '<p class="note">평일이 아닌 날은 해당 없는 항목을 –로 빼면 점수에서 제외됩니다.</p>' : ''}
+    ${d.type !== 'weekday' && !hasDayTypes(V) ? '<p class="note">평일이 아닌 날은 해당 없는 항목을 –로 빼면 점수에서 제외됩니다.</p>' : ''}
   </div></div>`;
   const cats = hasCats(V);
   let grp = null;
@@ -123,20 +128,26 @@ export function render(ctx) {
     const pv = s.per[v.id];
     if (v.group && v.group !== grp) h += `<p class="grp">${esc(v.group)}</p>`;
     grp = v.group || null;
+    // v1.9: 덕목 안 모든 항목이 "–"이면 한 줄로 접는다(펼치면 그날 그 덕목은 펼친 채로)
+    if (v.items.length && v.items.every((it) => d.m[it.id] === 'na') && !(S.vOpen && S.vOpen.has(cur + '|' + v.id))) {
+      h += `<section class="v vfold${v.id === focus ? ' isfocus' : ''}"><div class="vh"><h2>${esc(v.name)}</h2><span class="meta">오늘 채점 안 함</span><button type="button" class="chip" data-vopen="${esc(v.id)}" aria-label="${esc(v.name)} 펼치기">펼치기</button></div></section>`;
+      continue;
+    }
     h += `<section class="v${v.id === focus ? ' isfocus' : ''}"><div class="vh"><h2>${esc(v.name)}</h2><span class="meta">${[v.sub, v.model].filter(Boolean).map(esc).join(' · ')}${v.sub || v.model ? ' · ' : ''}${fmt1(v.pts)}점</span><span class="sc" data-vs="${esc(v.id)}">${fmt1(pv.r)} / ${fmt1(pv.m)}</span></div>`;
     if (Array.isArray(v.creed) && v.creed.length) h += `<p class="vcreed">${v.creed.map(esc).join(' ')}</p>`;
     for (const it of v.items) {
-      const mk = d.m[it.id];
+      const mk = d.m[it.id], pre = !!(d.pre && d.pre[it.id]) && mk === 'na', gd = guideTxt(V, d, it.id);
       const stk = streakTxt(S, ctx, it, cur);
       if (it.kind === 'time') {
-        h += `<div class="item"><div class="t">${esc(it.t)} ${stk} <span class="tval" id="tVal">${s.T === null ? '' : fmt1(s.T) + 'T → ' + Math.round(tMark(s.T, V) * 100) + '%'}</span>${it.h ? `<small>${esc(it.h)}</small>` : ''}</div>
-          <div class="marks"><button type="button" class="mk na" data-mark="${esc(it.id)}" data-val="${mk === 'na' ? '' : 'na'}" aria-pressed="${mk === 'na'}" aria-label="오늘 해당 없음">–</button></div></div>`;
+        h += `<div class="item"><div class="t">${esc(it.t)} ${stk} <span class="tval" id="tVal">${s.T === null ? '' : fmt1(s.T) + 'T → ' + Math.round(tMark(s.T, V) * 100) + '%'}</span>${it.h ? `<small>${esc(it.h)}</small>` : ''}${gd}</div>
+          <div class="marks"><button type="button" class="mk na${pre ? ' pre' : ''}" data-mark="${esc(it.id)}" data-val="${mk === 'na' ? '' : 'na'}" aria-pressed="${mk === 'na'}" aria-label="${pre ? '오늘 유형에서 제외' : '오늘 해당 없음'}">–</button></div></div>`;
+        if (pre) h += `<div class="chips blkfold"><span class="note">블록 입력은 접어 두었습니다.</span><button type="button" class="chip" data-blkopen="${esc(it.id)}">블록 열기</button></div>`;
         if (mk !== 'na') {
           const lvBtns = (b) => `<div class="lv" role="group" aria-label="집중도">${[['o', '온전히'], ['t', '보통'], ['x', '미흡']].map(([k, l]) => `<button type="button" class="lvb lv-${k}" data-mark="blk:${esc(b.id)}" data-val="${k}" aria-pressed="${d.b[b.id] === k}">${l}</button>`).join('')}</div>`;
           if (cats) {
             const st = stepOf(V), anyIn = filled(d.bs) || filled(d.b);
             const src = anyIn ? null : lastSameType(S.data.days, cur, d.type);
-            const tname = (DAYTYPES.find(([k]) => k === d.type) || [, '같은 유형'])[1];
+            const tname = typeLabel(V, d.type) || '같은 유형';
             h += `<p class="note" style="margin:6px 0 0">카테고리 칩을 누를 때마다 ${st === 1 ? '1T(30분)' : '0.5T(15분)'}씩 더합니다. 잘못 누른 칩은 길게 누르면 0이 됩니다. 칩을 안 쓴 블록은 온전히 = 전부, 보통 = 절반, 미흡 = 0으로 셉니다. 한 일은 적고 싶을 때만(선택).</p>
             ${src ? `<div class="chips"><button type="button" class="chip" data-bsfill="${esc(src)}">지난 ${esc(tname)}${josaGwa(tname)} 같게 채우기</button><span class="note">카테고리와 T 복사 (${+src.slice(5, 7)}/${+src.slice(8)})</span></div>` : ''}
             <div class="blocks">${V.blocks.map((b) => {
@@ -163,7 +174,7 @@ export function render(ctx) {
           : it.kind === 'combo' ? `<small class="combo">오늘 최장 ${fmtH(comboMax(d))}콤보${it.h ? ' · ' + esc(it.h) : ''}</small>`
           : it.h ? `<small>${esc(it.h)}</small>` : '';
         const au = d.auto && d.auto[it.id] ? d.auto[it.id].val : null;
-        h += `<div class="item"><div class="t">${esc(it.t)} ${stk}${sub}</div>${markBtns(esc(it.id), mk, true, au)}</div>`;
+        h += `<div class="item"><div class="t">${esc(it.t)} ${stk}${sub}${gd}</div>${markBtns(esc(it.id), mk, true, au, pre)}</div>`;
       }
     }
     h += '</section>';
@@ -197,6 +208,7 @@ export function refresh(ctx) {
   const a1it = V.virtues.flatMap((v) => v.items).find((i) => i.kind === 'a1');
   const a1e = document.getElementById('a1Line'); if (a1e && a1it) a1e.innerHTML = a1Text(d, a1it);
   set('tTxt', s.T === null ? '미입력' : fmt1(s.T) + 'T');
+  set('redTxt', `축소 채점 · 만점 ${fmt1(s.max)} → 100 환산`);
   set('tVal', s.T === null ? '' : fmt1(s.T) + 'T → ' + Math.round(tMark(s.T, V) * 100) + '%');
   for (const v of V.virtues) { const e = document.querySelector(`[data-vs="${CSS.escape(v.id)}"]`); if (e) e.textContent = fmt1(s.per[v.id].r) + ' / ' + fmt1(s.per[v.id].m); }
 }
@@ -209,12 +221,15 @@ export function click(t, ctx) {
   if (ds.creed === 'read') { S.creedOpen = null; ctx.editDay((d) => { d.creedAt = new Date().toISOString(); }); window.scrollTo(0, 0); return; }
   if (ds.creed === 'open') { S.creedOpen = S.cur; ctx.render(); return; }
   if (ds.creed === 'close') { S.creedOpen = null; ctx.render(); return; }
-  if (ds.type) { ctx.editDay((d) => { d.type = ds.type; }); return; }
+  // v1.9: 날 유형 칩 = 그 유형 프리셋 적용(지난 프리셋 "–"는 걷고, 사용자가 누른 값은 그대로)
+  if (ds.type) { ctx.editDay((d) => { presetInto(d, ctx.verOfDay(d).V, ds.type); }); return; }
+  if (ds.vopen) { S.vOpen = S.vOpen || new Set(); S.vOpen.add(S.cur + '|' + ds.vopen); ctx.render(); return; }
+  if (ds.blkopen) { ctx.editDay((d) => { if (d.m[ds.blkopen] === 'na') delete d.m[ds.blkopen]; dropPre(d, ds.blkopen); }); return; }
   if (ds.mark !== undefined) {
     const id = ds.mark, val = ds.val;
     ctx.editDay((d) => {
       if (id.startsWith('blk:')) { const b = id.slice(4); if (d.b[b] === val) delete d.b[b]; else d.b[b] = val; }
-      else if (!val || d.m[id] === val) delete d.m[id]; else d.m[id] = val;
+      else { if (!val || d.m[id] === val) delete d.m[id]; else d.m[id] = val; dropPre(d, id); }
     });
     return;
   }
@@ -224,7 +239,8 @@ export function click(t, ctx) {
   if (ds.retag === 'yes') {
     S.retagAsk = null;
     const id = ctx.curId();
-    ctx.editDay((d) => { d.v = id; applyAuto(d, ctx.curV()); });
+    // v1.9: 오늘이면 새 버전의 날 유형 프리셋도 적용. 지난 날은 유형 칩을 누르기 전에는 프리셋을 건드리지 않는다.
+    ctx.editDay((d) => { d.v = id; if (S.cur === ctx.today()) presetInto(d, ctx.curV()); applyAuto(d, ctx.curV()); });
     ctx.setStatus && ctx.setStatus('이 날을 지금 기준으로 바꿨습니다');
     return;
   }

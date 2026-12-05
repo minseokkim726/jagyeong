@@ -26,8 +26,8 @@ export function sealSVG(s, V, focus) {
     <text id="sealCnt" x="130" y="160" text-anchor="middle" font-size="12">입력 ${s.filled} / ${s.count}</text></svg>`;
 }
 
-// series: 날짜 순 점수(없으면 null). sel: 선택한 칸 번호(-1이면 없음)
-export function lineChartInner(W, H, series, sel) {
+// series: 날짜 순 점수(없으면 null). sel: 선택한 칸 번호(-1이면 없음). hollow: 칸마다 속이 빈 점(특수일)인지
+export function lineChartInner(W, H, series, sel, hollow = []) {
   const L = 30, R = 8, T = 10, B = 24, n = series.length;
   const x = (i) => L + (W - L - R) * (n > 1 ? i / (n - 1) : 0.5), yv = (v) => T + (H - T - B) * (1 - v / 100);
   let g = '';
@@ -37,6 +37,10 @@ export function lineChartInner(W, H, series, sel) {
   let path = '', prev = false;
   series.forEach((p, i) => { if (p !== null) { path += (prev ? 'L' : 'M') + x(i).toFixed(1) + ' ' + yv(p).toFixed(1); prev = true; } else prev = false; });
   g += `<path d="${path}" fill="none" stroke="var(--ink)" stroke-width="2"/>`;
-  series.forEach((p, i) => { if (p !== null) g += `<circle cx="${x(i)}" cy="${yv(p)}" r="${i === sel ? 5 : 3.5}" fill="${i === sel ? 'var(--seal)' : 'var(--ink)'}"/>`; });
+  series.forEach((p, i) => {
+    if (p === null) return;
+    const c = i === sel ? 'var(--seal)' : 'var(--ink)';
+    g += hollow[i] ? `<circle class="sp" cx="${x(i)}" cy="${yv(p)}" r="${i === sel ? 5 : 3.5}" fill="var(--bg)" stroke="${c}" stroke-width="2"/>` : `<circle cx="${x(i)}" cy="${yv(p)}" r="${i === sel ? 5 : 3.5}" fill="${c}"/>`;
+  });
   return g;
 }

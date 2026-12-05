@@ -14,8 +14,9 @@ export function render(ctx) {
   const none = !st.count;
   const curV = ctx.curV();
   let h = `<div class="datebar"><button type="button" class="iconbtn" data-month="-1" aria-label="전달">‹</button><div class="d">${y}년 ${m}월</div><button type="button" class="iconbtn" data-month="1" aria-label="다음달">›</button></div>
-  <div class="figs"><div class="fg"><b>${none ? '–' : `${st.count}<small style="font-size:15px"> / ${st.elapsed}</small>`}</b><span>기록한 날</span></div>
-  <div class="fg"><b>${st.avg === null ? '–' : fmt1(st.avg)}</b><span>평균 점수</span></div>
+  <div class="figs f5"><div class="fg"><b>${none ? '–' : `${st.count}<small style="font-size:15px"> / ${st.elapsed}</small>`}</b><span>기록한 날</span></div>
+  <div class="fg"><b>${st.avgWeekday === null ? '–' : fmt1(st.avgWeekday)}</b><span>평일 평균</span></div>
+  <div class="fg"><b>${st.avgSpecial === null ? '–' : fmt1(st.avgSpecial)}</b><span>특수일 평균</span></div>
   <div class="fg"><b>${st.tavg === null ? '–' : fmt1(st.tavg) + 'T'}</b><span>평균 유효시간</span></div>
   <div class="fg"><b>${none ? '–' : st.streak + '일'}</b><span>현재 연속 기록</span></div></div>
   ${st.creedDays || hasCreed(curV) ? `<p class="note creedstat">사명서 읽은 날 <b>${st.creedDays}일</b> / 기록한 날 ${st.count}일</p>` : ''}`;
@@ -37,7 +38,7 @@ export function render(ctx) {
   }
   // 3) 일별 점수
   h += '<h3>일별 점수</h3><p class="note">배점이 달마다 바뀌므로 점수는 이달 안에서만 비교하세요.</p>';
-  h += none ? '<p class="empty">아직 기록이 없습니다</p>' : '<div class="fig" id="chart"><svg aria-label="일별 점수 그래프" role="img"></svg></div><p class="note">빈칸은 기록하지 않은 날입니다.</p>';
+  h += none ? '<p class="empty">아직 기록이 없습니다</p>' : '<div class="fig" id="chart"><svg aria-label="일별 점수 그래프" role="img"></svg></div><p class="note">빈칸은 기록하지 않은 날입니다. 속이 빈 점은 특수일(평일이 아닌 날)입니다.</p>';
   const wk = weekCells(S.data.days, S.data.versions, ctx.curId(), today);
   h += `<h3>이번 주</h3><div class="week">${wk.map((c) => `<button type="button" class="wd${c.k === S.cur ? ' on' : ''}" data-go="${c.k}">${WD[parse(c.k).getDay()]} ${+c.k.slice(8)}<b>${c.pct === null ? '·' : Math.round(c.pct)}</b></button>`).join('')}</div>`;
   h += `<p class="note">Passive 감점 합계 ${none ? '–' : st.pen + '점'} · 음주한 날 ${none ? '–' : st.drink + '일'} · 평균 걸음 ${st.stepsAvg === null ? '–' : st.stepsAvg.toLocaleString('ko-KR')}</p>`;
@@ -56,7 +57,7 @@ export function after(ctx) {
   const svg = document.querySelector('#chart svg'); if (!svg) return;
   const st = monthStats(S.data.days, S.data.versions, ctx.curId(), S.month, ctx.today());
   const sel = st.list.indexOf(S.cur);
-  const draw = () => { const W = svg.clientWidth, H = svg.clientHeight; if (W) svg.innerHTML = lineChartInner(W, H, st.series, sel); };
+  const draw = () => { const W = svg.clientWidth, H = svg.clientHeight; if (W) svg.innerHTML = lineChartInner(W, H, st.series, sel, st.special); };
   if (typeof ResizeObserver !== 'undefined') { ro = new ResizeObserver(draw); ro.observe(svg); }
   draw();
 }

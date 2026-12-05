@@ -2,6 +2,44 @@
 import { validateVersion, editorSums, finalizeVersion, uniqueId } from '../versions.js';
 import { scoreSnapshot, applyAuto } from '../scoring.js';
 import { esc, fmt1, fmt2, clone, versionIdAt } from '../format.js';
+import { hasDayTypes, emptyDayTypes, presetInto, SPECIAL_TYPES, typeLabel } from '../daytypes.js';
+
+// v1.9 날 유형별 채점 구역. 표의 유형 열: 코어가 아닌 항목은 "추가"(extra), 코어 항목은 "빼기"(remove).
+const DT_DEFAULT = { weekday: '평일', weekend: '주말', trip: '출장·여행', family: '가족·행사' };
+function dayTypesHTML(V, op) {
+  const on = hasDayTypes(V);
+  let h = `<section class="v ed">${fold('dtypes', op.has('dtypes'), `<b>날 유형별 채점</b> <span class="note">${on ? `코어 ${(V.dayTypes.core || []).length}개` : '꺼짐 · 모든 날 전 항목'}</span>`)}`;
+  if (!op.has('dtypes')) return h + '</section>';
+  if (!on) return h + '<p class="note">주말·출장·가족행사 같은 날에는 코어 항목과 그 유형의 추가 항목만 채점하고, 나머지는 자동으로 "–"로 뺍니다.</p><div class="chips"><button type="button" class="chip" data-dton="1">날 유형별 채점 켜기</button></div></section>';
+  const dt = V.dayTypes, T = dt.types;
+  for (const k of Object.keys(DT_DEFAULT)) if (!T[k] || typeof T[k] !== 'object') T[k] = k === 'weekday' ? { label: DT_DEFAULT[k], all: true } : { label: DT_DEFAULT[k] };
+  const core = new Set(dt.core || []);
+  h += `<p class="note">코어 = 모든 특수일 유형에서 채점하는 항목. 유형 열은 코어가 아닌 항목이면 그 유형에서 "추가", 코어 항목이면 그 유형에서 "빼기"입니다. 평일은 전 항목(고정). 대상 밖 항목은 그날 자동으로 "–"가 됩니다.</p>
+  <div class="row4 dtlabels">${Object.keys(DT_DEFAULT).map((k) => inp(`dayTypes.types.${k}.label`, T[k].label, { label: `유형 이름 (${DT_DEFAULT[k]})` })).join('')}</div>
+  <div class="scroll"><table class="dtt"><thead><tr><th>항목</th><th class="c">코어</th>${SPECIAL_TYPES.map((k) => `<th class="c">${esc(typeLabel(V, k))}</th>`).join('')}</tr></thead><tbody>`;
+  for (const v of V.virtues) {
+    h += `<tr class="dtv"><td colspan="${2 + SPECIAL_TYPES.length}"><b>${esc(v.name || '덕목')}</b></td></tr>`;
+    for (const it of v.items) {
+      const c = core.has(it.id);
+      h += `<tr><td>${esc(it.t || it.id)}</td><td class="c"><label class="dck"><input type="checkbox" data-dtck="core" data-item="${esc(it.id)}"${c ? ' checked' : ''} aria-label="${esc(it.t || it.id)} 코어"></label></td>${SPECIAL_TYPES.map((k) => {
+        const t = T[k], list = c ? (t.remove || []) : (t.extra || []), lab = c ? '빼기' : '추가';
+        return `<td class="c"><label class="dck"><input type="checkbox" data-dtck="${k}" data-item="${esc(it.id)}"${list.includes(it.id) ? ' checked' : ''} aria-label="${esc(it.t || it.id)} ${esc(typeLabel(V, k))} ${lab}"><small>${lab}</small></label></td>`;
+      }).join('')}</tr>`;
+    }
+  }
+  h += '</tbody></table></div>';
+  const gOpen = op.has('dtguide');
+  h += fold('dtguide', gOpen, '<b>유형별 가이드 문구</b> <span class="note">항목 설명 아래에 작게 보임 · 비우면 없음</span>');
+  if (gOpen) {
+    for (const v of V.virtues) {
+      h += `<p class="grp">${esc(v.name || '덕목')}</p>`;
+      for (const it of v.items) {
+        h += `<div class="edrow dtg"><span class="note">${esc(it.t || it.id)}</span>${SPECIAL_TYPES.map((k) => `<label class="f">${esc(typeLabel(V, k))}<input class="in" data-dtguide="${k}|${esc(it.id)}" value="${esc(((T[k].guide || {})[it.id]) || '')}"></label>`).join('')}</div>`;
+      }
+    }
+  }
+  return h + '</section>';
+}
 
 const newId = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const isIdx = (k) => /^\d+$/.test(k);
@@ -124,6 +162,8 @@ export function render(ctx) {
   }
   h += '</section>';
 
+  h += dayTypesHTML(V, op);
+
   h += `<section class="v ed">${fold('scale', op.has('scale'), `<b>T 구간표</b> <span class="note">${V.tScale.length}줄</span>`)}`;
   if (op.has('scale')) {
     h += '<p class="note">T가 기준 이상인 첫 줄의 비율을 씁니다. 저장할 때 기준이 큰 순으로 정렬합니다. 비율은 0~1 (0.8 = 80%).</p>';
@@ -190,7 +230,7 @@ async function save(ctx) {
   delete V.draftOf;
   let retag = null;
   const t = ctx.today();
-  if (S.applyToday !== false && S.data.days[t]) { retag = clone(S.data.days[t]); retag.v = id; applyAuto(retag, V, now.toISOString()); retag.score = scoreSnapshot(retag, V); retag.at = now.toISOString(); }
+  if (S.applyToday !== false && S.data.days[t]) { retag = clone(S.data.days[t]); retag.v = id; presetInto(retag, V); applyAuto(retag, V, now.toISOString()); retag.score = scoreSnapshot(retag, V); retag.at = now.toISOString(); }
   S.edMsg = '저장 중…'; ctx.render();
   try { await ctx.repo.addVersion(V, { makeCurrent: true, retagDay: retag }); }
   catch (e) { S.edMsg = '저장 실패 · ' + esc(e.message || e); ctx.render(); return; }
@@ -211,6 +251,7 @@ export function click(t, ctx) {
   if (ds.draft === 'resume') { enter(ctx, true); return; }
   if (ds.draft === 'discard') { discard(ctx); return; }
   const V = S.draft; if (!V) return;
+  if (ds.dton) { V.dayTypes = emptyDayTypes(); changed(ctx); return; }
   if (ds.tapstep) { V.tapStep = +ds.tapstep === 0.5 ? 0.5 : 1; changed(ctx); return; }
   if (ds.fold) { const o = openSet(S); if (o.has(ds.fold)) o.delete(ds.fold); else o.add(ds.fold); ctx.render(); markErrors(S); return; }
   if (ds.act) {
@@ -262,6 +303,12 @@ export function input(el, ctx) {
     el.rows = Math.max(2, el.value.split(String.fromCharCode(10)).length + 1);
     changed(ctx, false); return;
   }
+  if (el.dataset.dtguide !== undefined && S.draft && hasDayTypes(S.draft)) {
+    const [k, id] = el.dataset.dtguide.split('|'), t = S.draft.dayTypes.types[k]; if (!t) return;
+    t.guide = t.guide && typeof t.guide === 'object' ? t.guide : {};
+    if (el.value.trim()) t.guide[id] = el.value; else delete t.guide[id];
+    changed(ctx, false); return;
+  }
   if (el.dataset.ed === undefined || !S.draft) return;
   setPath(S.draft, el.dataset.ed, el.dataset.num !== undefined ? (el.value === '' ? '' : +el.value) : el.value);
   el.removeAttribute('aria-invalid');
@@ -273,6 +320,16 @@ export function input(el, ctx) {
 export function change(el, ctx) {
   const { S } = ctx;
   if (el.id === 'applyToday') { S.applyToday = el.checked; return; }
+  if (el.dataset.dtck && S.draft && hasDayTypes(S.draft)) {
+    const dt = S.draft.dayTypes, id = el.dataset.item, k = el.dataset.dtck;
+    const tog = (o, f, add) => { const a = new Set(Array.isArray(o[f]) ? o[f] : []); if (add) a.add(id); else a.delete(id); o[f] = [...a]; };
+    if (k === 'core') {
+      tog(dt, 'core', el.checked);
+      // 코어가 되면 유형별 "추가"는 필요 없고, 코어에서 빠지면 "빼기"는 필요 없다
+      for (const t of Object.values(dt.types)) if (t && !t.all) tog(t, el.checked ? 'extra' : 'remove', false);
+    } else if (dt.types[k]) tog(dt.types[k], (dt.core || []).includes(id) ? 'remove' : 'extra', el.checked);
+    changed(ctx); return;
+  }
   if (el.dataset.edck && S.draft) {
     const ks = el.dataset.edck.split('.'); const last = ks.pop(); const o = getPath(S.draft, ks.join('.'));
     if (o) { if (el.checked) o[last] = true; else delete o[last]; }

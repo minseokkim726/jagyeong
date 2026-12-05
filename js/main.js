@@ -2,6 +2,7 @@
 import * as repo from './repo.js';
 import { scoreSnapshot } from './scoring.js';
 import { retagDay, RETAG_MSG } from './versions.js';
+import { blankDayOf } from './daytypes.js';
 import { clone, hhmm, logicalToday, parse } from './format.js';
 import * as today from './screens/today.js';
 import * as trends from './screens/trends.js';
@@ -26,7 +27,8 @@ function setStatus(t, err) { statusEl.textContent = t; statusEl.classList.toggle
 
 function curId() { return S.data.settings.cur && S.data.versions[S.data.settings.cur] ? S.data.settings.cur : Object.keys(S.data.versions)[0] || null; }
 function curV() { return S.data.versions[curId()]; }
-function blankDay(date) { const wd = parse(date).getDay(); return { date, v: curId(), type: (wd === 0 || wd === 6) ? 'weekend' : 'weekday', m: {}, b: {}, bt: {}, p: {}, tAdj: 0, tOverride: null, kcal: null, steps: null, weight: null, drink: null, memo: '', line: '' }; }
+// v1.9: 토·일이면 주말 + (dayTypes가 있는 버전이면) 주말 프리셋
+function blankDay(date) { return blankDayOf(date, curV(), parse(date).getDay()); }
 function getDay(date) { return S.data.days[date] || blankDay(date); }
 // 기록의 버전(없으면 현재 버전 + missing)
 function verOfDay(d) { const V = S.data.versions[d.v]; return V ? { V, missing: false } : { V: curV(), missing: !!S.data.days[d.date] }; }

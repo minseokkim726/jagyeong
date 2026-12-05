@@ -214,3 +214,27 @@ details.pnotes li{margin:6px 0}
 .bxbtn{min-height:44px;min-width:44px;padding:0 10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font:600 13px var(--sans);cursor:pointer;touch-action:manipulation}
 .bxbtn[data-dir="1"]{color:var(--seal);border-color:var(--seal)}
 @media(min-width:601px){.blk.bxe:not(.wc){grid-template-columns:9.2em minmax(0,1fr) auto}}
+/* v1.9 날 유형별 축소 채점 */
+.note.reduced{margin:4px 0 0}
+.mk.na.pre{border-style:dashed;opacity:.55}
+.mk.na.pre[aria-pressed=true]{background:var(--bg);border-color:var(--mute);color:var(--mute)}
+.item .t small.guide{color:var(--seal);font-size:12px}
+section.v.vfold{padding:8px 0}
+section.v.vfold .vh{align-items:center}
+section.v.vfold h2{font-size:17px;color:var(--mute)}
+section.v.vfold.isfocus{padding-left:12px}
+.blkfold{margin:2px 0 6px}
+.figs.f5{grid-template-columns:repeat(5,minmax(0,1fr))}
+table.dtt{font-size:13px}
+table.dtt th.c,table.dtt td.c{text-align:center;width:4.2em;padding-left:2px;padding-right:2px}
+table.dtt tr.dtv td{background:var(--paper)}
+label.dck{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;min-width:44px;min-height:44px;cursor:pointer}
+label.dck input{width:20px;height:20px;margin:0}
+label.dck small{font-size:11px;color:var(--mute)}
+.row4.dtlabels{grid-template-columns:repeat(2,minmax(0,1fr))}
+.edrow.dtg{grid-template-columns:minmax(0,1fr) repeat(3,minmax(0,1fr))}
+@media(max-width:600px){
+  .figs.f5{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .figs.f5 .fg:first-child{grid-column:1/-1}
+  .edrow.dtg{grid-template-columns:minmax(0,1fr)}
+}

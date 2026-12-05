@@ -1,5 +1,6 @@
 // 추이 계산 (순수 함수)
 import { scoreDay, hasBs, blockSize } from './scoring.js';
+import { userMarks, isSpecial } from './daytypes.js';
 import { addDays, monday, monthDays, parse } from './format.js';
 
 // 기록의 버전 정의(없으면 현재 버전, missing 표시)
@@ -14,7 +15,7 @@ export function verOf(d, versions, cur) {
 const isFilled = (o) => o && typeof o === 'object' && Object.keys(o).length > 0;
 export function isCreedOnly(d) {
   if (!d || !(d.creedAt || String(d.a1 || '').trim())) return false;
-  const has = isFilled(d.m) || isFilled(d.b) || isFilled(d.p) || isFilled(d.bt) || isFilled(d.bc) || isFilled(d.bs) || isFilled(d.bx) || isFilled(d.pm) || isFilled(d.menu)
+  const has = userMarks(d).length > 0 || isFilled(d.b) || isFilled(d.p) || isFilled(d.bt) || isFilled(d.bc) || isFilled(d.bs) || isFilled(d.bx) || isFilled(d.pm) || isFilled(d.menu)
     || (d.tOverride !== null && d.tOverride !== undefined && d.tOverride !== '') || (+d.tAdj || 0) !== 0
     || [d.kcal, d.steps, d.weight, d.drink].some((x) => x !== null && x !== undefined && x !== '')
     || !!String(d.memo || '').trim() || !!String(d.line || '').trim();
@@ -51,7 +52,10 @@ export function backupReminder(dayList, lastBackupAt, now, today) {
 export function monthStats(days, versions, cur, ym, today) {
   const list = monthDays(ym);
   const rec = list.filter((k) => isRecorded(days[k])).map((k) => { const d = days[k]; const { V } = verOf(d, versions, cur); return { k, d, V, s: scoreDay(d, V) }; });
-  const avg = rec.length ? rec.reduce((a, r) => a + r.s.pct, 0) / rec.length : null;
+  const mean = (xs) => (xs.length ? xs.reduce((a, r) => a + r.s.pct, 0) / xs.length : null);
+  const avg = mean(rec);
+  // v1.9: 평일 평균 · 특수일(평일이 아닌 유형) 평균
+  const avgWeekday = mean(rec.filter((r) => !isSpecial(r.d))), avgSpecial = mean(rec.filter((r) => isSpecial(r.d)));
   const ts = rec.filter((r) => r.s.T !== null);
   const tavg = ts.length ? ts.reduce((a, r) => a + r.s.T, 0) / ts.length : null;
   const tm = today.slice(0, 7);
@@ -61,12 +65,14 @@ export function monthStats(days, versions, cur, ym, today) {
   const st = rec.filter((x) => x.d.steps !== null && x.d.steps !== undefined && x.d.steps !== '' && +x.d.steps > 0);
   const creedDays = list.filter((k) => days[k] && days[k].creedAt).length;
   const stepsAvg = st.length ? Math.round(st.reduce((a, x) => a + +x.d.steps, 0) / st.length) : null;
-  return { list, rec, creedDays, count: rec.length, elapsed, avg, tavg, streak: streak(days, today), pen, drink, stepsAvg, series: list.map((k) => { const r = rec.find((x) => x.k === k); return r ? r.s.pct : null; }) };
+  return { list, rec, creedDays, count: rec.length, elapsed, avg, avgWeekday, avgSpecial, special: list.map((k) => { const r = rec.find((x) => x.k === k); return !!r && isSpecial(r.d); }), tavg, streak: streak(days, today), pen, drink, stepsAvg, series: list.map((k) => { const r = rec.find((x) => x.k === k); return r ? r.s.pct : null; }) };
 }
 
 // 덕목별 달성률: 덕목 id가 같은 것끼리 합친다. 순서는 현재 버전 → 그 밖의 버전에서 처음 나온 순.
 // 배점과 무관하게 (받은 점수 ÷ 배점) / (만점 ÷ 배점)으로 합친다. 배점이 달라도 같은 표시면 같은 달성률.
-export function virtueRates(rec, curV) {
+// v1.9: opts.types를 주면 그 날 유형의 기록만 센다(예: { types: ['weekday'] } = 평일 달성률). 유형이 없는 옛 기록은 평일로 본다.
+export function virtueRates(rec, curV, opts = {}) {
+  if (opts && Array.isArray(opts.types)) rec = rec.filter((x) => opts.types.includes((x.d && x.d.type) || 'weekday'));
   const acc = new Map();
   const names = new Map();
   if (curV) for (const v of curV.virtues) { acc.set(v.id, { r: 0, m: 0 }); names.set(v.id, v.short || v.name); }

@@ -23,7 +23,7 @@
 </style>
 </head>
 <body>
-<h1>자경문 채점 시험 (scoring.js · stats.js · versions.js)</h1>
+<h1>자경문 채점 시험 (scoring.js · stats.js · versions.js · daytypes.js)</h1>
 <div id="summary">시험 중…</div>
 <table>
   <thead><tr><th>시험</th><th>기대값</th><th>실제값</th><th>결과</th></tr></thead>
@@ -38,6 +38,10 @@ import { click as impClick } from './js/screens/importer.js';
 import { click as setupClick } from './js/screens/setup.js';
 import { renderCreed, hasCreed } from './js/creed.js';
 import { render as renderToday, creedCard } from './js/screens/today.js';
+import { scopeOf, applyPreset, blankDayOf, typeLabel, guideOf, isReduced, dropPre } from './js/daytypes.js';
+import { lineChartInner } from './js/charts.js';
+import { render as edRender, click as edClick, change as edChange, input as edInput } from './js/screens/editor.js';
+import { fmt1 } from './js/format.js';
 import { normalizeVersion, validateVersion, weightWarnings, finalizeVersion, readImport, planMerge, canDeleteVersion, uniqueId, SAMPLE_VERSION, retagDay, RETAG_MSG } from './js/versions.js';
 
 const rows = document.getElementById('rows');
@@ -917,6 +921,193 @@ try {
   eq('v2027: 카테고리 6 · a1 항목 1 · combo 1 · 연속 기록 항목 2', [V.categories.length, items.filter((i) => i.kind === 'a1').length, items.filter((i) => i.kind === 'combo').length, items.filter((i) => i.streak).length], [6, 1, 1, 2]);
 } catch (e) {
   skip++; line('v2027 파일을 읽을 수 없어 건너뜀 (앱 폴더만 연 경우 정상)', '-', String(e.message || e), '건너뜀', 'skip');
+}
+
+// ---------- v1.9: 날 유형별 축소 채점 (중립 견본 + 실제 docs\v2027-daytypes.json) ----------
+group('v1.9 날 유형별 축소 채점');
+// 중립 견본: N27 + dayTypes(코어 5개, 주말 +i8b, 출장 +i6a·i6b·i8a·i8b, 가족 −i1a)
+const D27 = normalizeVersion({ ...clone(N27), id: 'D27', name: '시험 날 유형',
+  dayTypes: { core: ['i1a', 'i1b', 'i2a', 'i3a', 'i7b', 'zz9'], types: {
+    weekday: { label: '평일', all: true },
+    weekend: { label: '주말', extra: ['i8b'], guide: { i2a: '가이드 문구' } },
+    trip: { label: '출장·여행', extra: ['i6a', 'i6b', 'i8a', 'i8b'], guide: { i1a: '현지 가이드' } },
+    family: { label: '가족행사·명절', remove: ['i1a'] } } } });
+const SAT = '2026-11-28', FRI = '2026-11-27';
+function ctx19(today, cur, days) {
+  const c = fakeCtx(today, cur, days);
+  c.S.data.versions.D27 = D27;
+  c.getDay = (k) => c.S.data.days[k] || blankDayOf(k, c.curV(), new Date(k + 'T12:00:00').getDay());
+  c.editDay = (fn) => { const d = clone(c.getDay(c.S.cur)); fn(d); c.S.data.days[c.S.cur] = d; };
+  return c;
+}
+const box19 = document.createElement('div');
+const view19 = (ctx) => { box19.innerHTML = renderToday(ctx); return box19; };
+run('v19-scope', () => {
+  eq('scopeOf: 평일 = 전 항목(22), 주말 = 코어 5 + i8b, 출장 = 코어 + 4, 가족 = 코어 − i1a (정의에만 있는 zz9는 무시)', [scopeOf(D27, 'weekday').length, scopeOf(D27, 'weekend'), scopeOf(D27, 'trip').length, scopeOf(D27, 'family')], [22, ['i1a', 'i1b', 'i2a', 'i3a', 'i7b', 'i8b'], 9, ['i1b', 'i2a', 'i3a', 'i7b']]);
+  eq('dayTypes 없는 버전: 어느 유형이든 전 항목, 프리셋 없음', [scopeOf(T26, 'weekend').length, isReduced(T26, 'weekend'), applyPreset(day(), T26, 'weekend').m, 'pre' in applyPreset(day(), T26, 'weekend')], [22, false, {}, false]);
+  eq('유형 이름: label 우선, 없으면 앱 이름', [typeLabel(D27, 'family'), typeLabel(T26, 'family'), typeLabel(D27, 'weekday')], ['가족행사·명절', '가족·행사', '평일']);
+  eq('가이드 문구: 그 유형에만', [guideOf(D27, 'weekend', 'i2a'), guideOf(D27, 'trip', 'i2a'), guideOf(T26, 'weekend', 'i2a')], ['가이드 문구', '', '']);
+});
+run('v19-preset', () => {
+  const d0 = day({ v: 'D27', m: { i8a: 'o', i4a: 'x' } });
+  const w = applyPreset(d0, D27, 'weekend');
+  eq('(6) 평일→주말: 이미 누른 i8a ○·i4a ✕는 남고 손대지 않은 대상 밖만 "–"(pre)', [w.type, w.m.i8a, w.m.i4a, w.m.i9b, w.pre.i9b, !!w.pre.i8a, !!w.pre.i4a, w.m.i8b, w.m.i1a], ['weekend', 'o', 'x', 'na', true, false, false, undefined, undefined]);
+  eq('원래 기록은 그대로(순수 함수)', d0.m, { i8a: 'o', i4a: 'x' });
+  const t = applyPreset(w, D27, 'trip');
+  eq('(7) 주말→출장: 프리셋 "–"만 바뀜(i6a·i6b는 대상, 사용자 값 그대로)', [t.m.i6a, t.m.i6b, !!t.pre.i6a, t.m.i8a, t.m.i4a, t.m.i9b, t.pre.i9b], [undefined, undefined, false, 'o', 'x', 'na', true]);
+  const wd = applyPreset(t, D27, 'weekday');
+  eq('(7) 평일로 돌아오면 프리셋 "–"가 모두 사라짐(사용자 값만)', [wd.m, 'pre' in wd], [{ i8a: 'o', i4a: 'x' }, false]);
+  const u = applyPreset(day({ v: 'D27', m: { i9b: 'na' } }), D27, 'weekend');
+  eq('사용자가 직접 누른 "–"는 pre 없이 남고, 평일로 가도 그대로', [u.m.i9b, !!u.pre.i9b, applyPreset(u, D27, 'weekday').m], ['na', false, { i9b: 'na' }]);
+  const blank = blankDayOf(SAT, D27, 6), blankT = blankDayOf(SAT, T26, 6), blankF = blankDayOf(FRI, D27, 5);
+  eq('(나) 새 날 기록: 토요일 = 주말 프리셋, dayTypes 없는 버전·평일은 프리셋 없음', [blank.type, Object.keys(blank.pre).length, blankT.type, blankT.m, blankF.type, blankF.m], ['weekend', 16, 'weekend', {}, 'weekday', {}]);
+  eq('프리셋만 있는 날(사명서만 읽음)은 기록한 날로 세지 않음', [isCreedOnly({ ...blank, creedAt: 'x' }), isCreedOnly({ ...blank, creedAt: 'x', m: { ...blank.m, i1a: 'o' } })], [true, false]);
+});
+run('v19-ui', () => {
+  const ctx = ctx19(SAT, 'D27', {});
+  let bx = view19(ctx);
+  const q = (s) => bx.querySelector(s), qa = (s) => [...bx.querySelectorAll(s)];
+  eq('칩 이름은 label', qa('[data-type]').map((b) => b.textContent), ['평일', '주말', '가족행사·명절', '출장·여행']);
+  eq('안내 줄 "축소 채점 · 만점 … → 100 환산", 옛 안내 없음', [q('#redTxt') && q('#redTxt').textContent, bx.textContent.includes('평일이 아닌 날은 해당 없는 항목을')], [`축소 채점 · 만점 ${fmt1(scoreDay(ctx.getDay(SAT), D27).max)} → 100 환산`, false]);
+  eq('프리셋 "–"는 흐린 버튼(.pre) + 이름 "오늘 유형에서 제외"', [qa('.mk.na.pre').length > 0, qa('.mk.na.pre').every((b) => b.getAttribute('aria-label') === '오늘 유형에서 제외')], [true, true]);
+  eq('모든 항목이 "–"인 덕목은 한 줄로 접힘(덕목4·5·6·9 접힘, 덕목8은 i8b가 대상이라 안 접힘)', qa('.vfold [data-vopen]').map((b) => b.dataset.vopen), ['v4', 'v5', 'v6', 'v9']);
+  eq('접힌 줄 문구 "오늘 채점 안 함"', q('.vfold .meta').textContent, '오늘 채점 안 함');
+  eq('가이드 문구: "주말: 가이드 문구"', q('.guide') && q('.guide').textContent, '주말: 가이드 문구');
+  todayClick({ dataset: { vopen: 'v6' } }, ctx); bx = view19(ctx);
+  eq('[펼치기] → 버튼이 보이고, i6a가 프리셋 "–"라 블록은 접힘 + [블록 열기]', [!!bx.querySelector('[data-vopen="v6"]'), !!bx.querySelector('[data-blkopen="i6a"]'), bx.querySelectorAll('.blk').length], [false, true, 0]);
+  todayClick({ dataset: { blkopen: 'i6a' } }, ctx); bx = view19(ctx);
+  eq('[블록 열기] → pre·"–" 지우고 블록이 펴짐', [ctx.S.data.days[SAT].m.i6a, !!(ctx.S.data.days[SAT].pre || {}).i6a, bx.querySelectorAll('.blk').length], [undefined, false, 7]);
+  todayClick({ dataset: { mark: 'i9b', val: 'o' } }, ctx);
+  eq('(8) 프리셋 "–"를 ○로 누르면 pre가 지워짐', [ctx.S.data.days[SAT].m.i9b, !!ctx.S.data.days[SAT].pre.i9b], ['o', false]);
+  todayClick({ dataset: { type: 'trip' } }, ctx); todayClick({ dataset: { type: 'family' } }, ctx);
+  eq('(8) 유형을 바꿔도 그 ○는 남음', ctx.S.data.days[SAT].m.i9b, 'o');
+  todayClick({ dataset: { mark: 'i4a', val: 'na' } }, ctx);
+  eq('프리셋 "–"를 다시 누르면 비워지고 pre도 지워짐(그날만 포함)', [ctx.S.data.days[SAT].m.i4a, !!ctx.S.data.days[SAT].pre.i4a], [undefined, false]);
+  todayClick({ dataset: { mark: 'i1b', val: 'na' } }, ctx);
+  eq('코어 항목도 직접 "–"로 뺄 수 있음(pre 없음)', [ctx.S.data.days[SAT].m.i1b, !!ctx.S.data.days[SAT].pre.i1b], ['na', false]);
+  todayClick({ dataset: { type: 'weekday' } }, ctx);
+  eq('평일로 → 프리셋 "–"만 사라지고 누른 값(i9b ○, i1b –)은 그대로, 안내 줄 없음', [ctx.S.data.days[SAT].m, 'pre' in ctx.S.data.days[SAT], !!view19(ctx).querySelector('#redTxt')], [{ i9b: 'o', i1b: 'na' }, false, false]);
+  const c2 = ctx19(SAT, 'T26', {});
+  eq('dayTypes 없는 버전: 예전 안내 그대로, 흐린 "–" 없음, 접힘 없음', [view19(c2).textContent.includes('평일이 아닌 날은 해당 없는 항목을'), box19.querySelectorAll('.pre,.vfold').length], [true, 0]);
+  const c3 = ctx19(SAT, 'D27', {});
+  todayClick({ dataset: { type: 'trip' } }, c3);
+  todayClick({ dataset: { mark: 'i9a', val: 'o' } }, c3);
+  eq('출장: 프리셋 뒤 6콤보 항목을 직접 ○ → 채점에 들어감, 블록 입력은 펴져 있음(i6a 대상)', [scoreDay(c3.S.data.days[SAT], D27).per.v9.m > 0, view19(c3).querySelectorAll('.blk').length], [true, 7]);
+  c3.S.data.days[SAT].bs = { b1: { A: 6 } }; applyAuto(c3.S.data.days[SAT], D27);
+  todayClick({ dataset: { type: 'weekend' } }, c3);
+  eq('6콤보 자동 값이 있어도 i9a가 직접 값(○)이면 그대로, 주말 프리셋 "–"면 자동 값 안 씀', [markOf(c3.S.data.days[SAT], 'i9a'), markOf(applyPreset({ ...c3.S.data.days[SAT], m: {}, pre: {} }, D27, 'weekend'), 'i9a')], ['o', 'na']);
+});
+await runA('v19-retag', async () => {
+  const past = blankDayOf('2026-11-21', N27, 6); past.v = 'N27';
+  const days = { [SAT]: { ...blankDayOf(SAT, N27, 6), v: 'N27', m: { i8a: 'o' } }, '2026-11-21': past };
+  const ctx = ctx19(SAT, 'N27', days);
+  await setupClick({ dataset: { usever: 'D27' } }, ctx);
+  const d = ctx.S.data.days[SAT];
+  eq('(10) 오늘 주말 기록을 daytypes 버전으로 바꾸면 프리셋 적용(i8a ○는 그대로)', [d.v, d.m.i8a, d.m.i9b, !!d.pre.i9b], ['D27', 'o', 'na', true]);
+  eq('(10) 지난 주말 기록은 그대로(v·m·pre 없음)', [ctx.S.data.days['2026-11-21'].v, ctx.S.data.days['2026-11-21'].m, 'pre' in ctx.S.data.days['2026-11-21']], ['N27', {}, false]);
+  ctx.S.cur = '2026-11-21';
+  todayClick({ dataset: { retag: 'yes' } }, ctx);
+  eq('지난 날 [지금 기준으로 바꾸기]: 버전만 바뀌고 프리셋은 유형 칩을 누를 때', [ctx.S.data.days['2026-11-21'].v, ctx.S.data.days['2026-11-21'].m], ['D27', {}]);
+  todayClick({ dataset: { type: 'weekend' } }, ctx);
+  eq('지난 날도 유형 칩을 누르면 프리셋', Object.keys(ctx.S.data.days['2026-11-21'].pre).length, 16);
+  eq('dayTypes 없는 버전으로 바꾸면 프리셋 "–"만 걷힘(retagDay)', retagDay(clone(d), N27).m, { i8a: 'o' });
+});
+run('v19-streak', () => {
+  const days = { '2026-11-26': { v: 'D27', m: { i4a: 'o' } }, '2026-11-28': applyPreset({ v: 'D27', m: {} }, D27, 'weekend'), '2026-11-30': { v: 'D27', m: { i4a: 'o' } } };
+  const it = N27.virtues[3].items[0];
+  const r = itemStreak(days, 'i4a', '2026-11-30', (dd) => itemMark(dd, it, D27));
+  eq('(11) 연속 기록: 프리셋 "–"인 날은 건너뜀(○ – ○ = 연속 2)', [r.current, r.longest], [2, 2]);
+});
+run('v19-trend', () => {
+  const o = allO();
+  const days = {
+    '2026-11-27': { date: '2026-11-27', v: 'D27', type: 'weekday', m: { ...o }, b: allBlocks(), p: {} },
+    '2026-11-28': applyPreset({ date: '2026-11-28', v: 'D27', m: { i1a: 'o', i1b: 'o', i2a: 'o', i3a: 'o', i7b: 'o', i8b: 'x' }, b: {}, p: {} }, D27, 'weekend'),
+    '2026-11-29': applyPreset({ date: '2026-11-29', v: 'D27', m: { i1a: 'o', i1b: 'o', i2a: 'o', i3a: 'o', i7b: 'o', i8b: 'o' }, b: {}, p: {} }, D27, 'weekend'),
+  };
+  const st = monthStats(days, { D27 }, 'D27', '2026-11', '2026-11-30');
+  const s28 = scoreDay(days['2026-11-28'], D27).pct;
+  eq('(12) 평일 평균 100 · 특수일 평균 = 주말 두 날 평균', [r2(st.avgWeekday), r2(st.avgSpecial), st.count], [100, r2((s28 + 100) / 2), 3]);
+  eq('특수일 표시(그래프 속 빈 점)', [st.special[26], st.special[27], st.special[28], st.special[0]], [false, true, true, false]);
+  const svg = lineChartInner(300, 200, st.series, -1, st.special);
+  eq('그래프: 특수일 2개는 속이 빈 점(circle.sp), 평일 1개는 찬 점', [(svg.match(/class="sp"/g) || []).length, (svg.match(/<circle /g) || []).length], [2, 3]);
+  const all = virtueRates(st.rec, D27), wk = virtueRates(st.rec, D27, { types: ['weekday'] });
+  eq('달성률: 합쳐서("–" 뺀 기준) 덕목8 = (평일 16 + 주말 0 + 8) / 32, 평일만 거르면 모두 100%', [r2(all.find((x) => x.id === 'v8').pct), wk.every((x) => r2(x.pct) === 100)], [r2((16 + 0 + 8) / (16 + 8 + 8) * 100), true]);
+  eq('옛 기록 11-23 = 91.83 그대로(dayTypes 없는 버전)', snap(scoreDay({ ...REF, v: 'T26' }, T26)), { raw: 88.16, max: 96, T: 23, pen: 0, pct: 91.83 });
+});
+run('v19-keep', () => {
+  const dx = { ...applyPreset({ date: SAT, v: 'D27', m: { i1a: 'o' }, b: {}, p: {} }, D27, 'weekend'), at: '2026-11-28T10:00:00Z' };
+  const bk = readImport(JSON.stringify({ app: 'jagyeongmun', schema: 1, current: 'D27', versions: { D27: clone(D27) }, days: { [SAT]: dx }, weeks: {}, months: {} }));
+  const pl = planMerge({ versions: {}, days: {}, weeks: {}, months: {} }, bk);
+  eq('(12) 백업 가져오기: pre·dayTypes 보존', [pl.put.days[0].pre, pl.put.versions[0].dayTypes], [dx.pre, D27.dayTypes]);
+  const art = readImport({ version: 'D27', days: { [SAT]: dx }, weeks: {}, months: {} });
+  eq('아티팩트 가져오기: pre 보존', planMerge({ versions: { D27 }, days: {}, weeks: {}, months: {} }, art).put.days[0].pre, dx.pre);
+  const F = finalizeVersion(clone(D27), { id: 'F', created: 'x', from: 'D27' });
+  eq('새 버전 저장 모양: dayTypes 그대로(겹침 없으면 변화 없음)', F.dayTypes, D27.dayTypes);
+  const G = finalizeVersion({ ...clone(D27), dayTypes: { core: ['i1a'], types: { weekend: { label: '주말', extra: ['i1a', 'i8b'], remove: ['i8b'], guide: { i2a: ' ' } } } } }, { id: 'G', created: 'x', from: null });
+  eq('저장 정리: 코어인 extra·코어 아닌 remove·빈 가이드는 걷음', G.dayTypes.types.weekend, { label: '주말', extra: ['i8b'] });
+  eq('형식이 틀린 dayTypes는 없는 것으로', 'dayTypes' in normalizeVersion({ ...clone(T26), dayTypes: { core: [] } }), false);
+});
+run('v19-editor', () => {
+  const ctx = ctx19(SAT, 'T26', {});
+  ctx.S.mode = 'edit'; ctx.S.draft = clone(T26); ctx.S.edOpen = new Set(['dtypes']);
+  const eb = document.createElement('div');
+  eb.innerHTML = edRender(ctx);
+  eq('dayTypes 없는 버전: [날 유형별 채점 켜기]만', [!!eb.querySelector('[data-dton]'), eb.querySelectorAll('table.dtt').length], [true, 0]);
+  edClick({ dataset: { dton: '1' } }, ctx);
+  eq('켜기 → 평일 = 전 항목, 나머지 코어 비어 있음', [ctx.S.draft.dayTypes.core, ctx.S.draft.dayTypes.types.weekday.all, scopeOf(ctx.S.draft, 'weekend').length], [[], true, 0]);
+  ctx.S.draft = clone(D27);
+  eb.innerHTML = edRender(ctx);
+  const ck = (k, id) => eb.querySelector(`[data-dtck="${k}"][data-item="${id}"]`);
+  eq('표: 항목 22줄 × (코어 + 주말 + 출장·여행 + 가족행사·명절), 코어 i1a 체크, 가족 열 i1a는 "빼기" 체크, 주말 열 i8b "추가" 체크', [eb.querySelectorAll('[data-dtck="core"]').length, [...eb.querySelectorAll('table.dtt thead th')].map((t) => t.textContent), ck('core', 'i1a').checked, ck('family', 'i1a').checked, ck('family', 'i1a').nextElementSibling.textContent, ck('weekend', 'i8b').checked, ck('weekend', 'i8b').nextElementSibling.textContent], [22, ['항목', '코어', '주말', '출장·여행', '가족행사·명절'], true, true, '빼기', true, '추가']);
+  const chg = (k, id, on) => { const e = ck(k, id); e.checked = on; edChange(e, ctx); eb.innerHTML = edRender(ctx); };
+  chg('core', 'i9b', true);
+  eq('코어 체크 → core에 들어가고 모든 특수일 유형에서 채점', [ctx.S.draft.dayTypes.core.includes('i9b'), ['weekend', 'trip', 'family'].map((k) => scopeOf(ctx.S.draft, k).includes('i9b'))], [true, [true, true, true]]);
+  chg('family', 'i9b', true);
+  eq('코어 항목의 유형 열 체크 = 그 유형에서 빼기(remove)', [ctx.S.draft.dayTypes.types.family.remove.includes('i9b'), scopeOf(ctx.S.draft, 'family').includes('i9b')], [true, false]);
+  chg('core', 'i9b', false);
+  eq('코어에서 빼면 remove도 걷힘', [ctx.S.draft.dayTypes.types.family.remove.includes('i9b'), scopeOf(ctx.S.draft, 'family').includes('i9b')], [false, false]);
+  chg('trip', 'i4a', true);
+  eq('코어 아닌 항목의 유형 열 체크 = 추가(extra)', [ctx.S.draft.dayTypes.types.trip.extra.includes('i4a'), scopeOf(ctx.S.draft, 'trip').includes('i4a'), scopeOf(ctx.S.draft, 'weekend').includes('i4a')], [true, true, false]);
+  ctx.S.edOpen.add('dtguide'); eb.innerHTML = edRender(ctx);
+  const g = eb.querySelector('[data-dtguide="trip|i4a"]'); g.value = '새 가이드'; edInput(g, ctx);
+  const l = eb.querySelector('[data-ed="dayTypes.types.family.label"]'); l.value = '명절'; edInput(l, ctx);
+  eq('가이드 문구·유형 이름 편집', [ctx.S.draft.dayTypes.types.trip.guide.i4a, typeLabel(ctx.S.draft, 'family')], ['새 가이드', '명절']);
+});
+// 실제 정의(docs\v2027-daytypes.json): 표에는 숫자·참거짓·id만(문구를 내지 않음)
+try {
+  const res = await fetch('../docs/v2027-daytypes.json', { cache: 'no-store' });
+  if (!res.ok) throw new Error('없음');
+  const r = readImport(await res.text());
+  const V = normalizeVersion(r.version);
+  eq('daytypes: 버전으로 읽힘 + 검사 통과 + id', [r.kind, validateVersion(V).length, V.id], ['version', 0, '20261205-daytypes']);
+  const core = V.dayTypes.core, O = (ids) => Object.fromEntries(ids.map((id) => [id, 'o']));
+  const sc = (m, type) => scoreDay(applyPreset({ m, b: {}, p: {} }, V, type), V);
+  const s1 = sc(O([...core, 'i8b']), 'weekend');
+  eq('(1) 주말, 코어와 C1 전부 ○ → 만점 50.6, 100점', [r2(s1.max), r2(s1.pct)], [50.6, 100]);
+  const s2 = sc({ ...O(core), i7b: 't' }, 'weekend');
+  eq('(2) 주말, 코어 ○ + 독서 △ + C1 미입력 → 83.6점', Math.round(s2.pct * 10) / 10, 83.6);
+  const s3 = sc({ ...O(core), i7b: 't', i8b: 'na' }, 'weekend');
+  eq('(3) 주말, 코어 ○ + 독서 △ + C1 직접 "–" → 92.36점', r2(s3.pct), 92.36);
+  const s4 = sc(O(core.filter((x) => x !== 'i1a')), 'family');
+  eq('(4) 가족행사, 코어 전부 ○(i1a 제외) → 만점 40.2, 100점', [r2(s4.max), r2(s4.pct)], [40.2, 100]);
+  const d5 = applyPreset({ m: {}, b: {}, p: {} }, V, 'trip'); d5.m.i9a = 'o'; dropPre(d5, 'i9a');
+  eq('(5) 출장, 프리셋 뒤 6콤보 직접 ○ → 만점 74.4(67.4 + 7.0)', [r2(scoreDay(d5, V).max), r2(scoreDay(applyPreset({ m: {} }, V, 'trip'), V).max)], [74.4, 67.4]);
+  const d6 = applyPreset({ type: 'weekday', m: { i8a: 'o' }, b: {}, p: {} }, V, 'weekend');
+  eq('(6) 평일→주말: 누른 i8a ○는 남고 손대지 않은 같은 덕목 항목(i8c)만 "–", i8b는 주말 대상', [d6.m.i8a, !!(d6.pre || {}).i8a, d6.m.i8c, d6.pre.i8c, d6.m.i8b, r2(scoreDay(d6, V).max)], ['o', false, 'na', true, undefined, 55.4]);
+  eq('유형별 대상 수: 평일 27 · 주말 13 · 출장 16 · 가족 11', ['weekday', 'weekend', 'trip', 'family'].map((k) => scopeOf(V, k).length), [27, 13, 16, 11]);
+  eq('유형 이름 = label', ['weekday', 'weekend', 'trip', 'family'].map((k) => typeLabel(V, k)), ['평일', '주말', '출장·여행', '가족행사·명절']);
+  // 주말 하루 채점 누름 횟수(토요일, 전부 ○, 음주 안 마심): 실제 화면 처리기로 눌러 셈
+  const c = fakeCtx(SAT, 'X', {}); c.S.data.versions.X = V; c.S.data.settings.cur = 'X';
+  c.getDay = (k) => c.S.data.days[k] || blankDayOf(k, V, 6);
+  c.editDay = (fn) => { const d = clone(c.getDay(c.S.cur)); fn(d); c.S.data.days[c.S.cur] = d; };
+  let taps = 0;
+  for (const id of scopeOf(V, 'weekend')) { todayClick({ dataset: { mark: id, val: 'o' } }, c); taps++; }
+  todayClick({ dataset: { drink: 'no' } }, c); taps++;
+  const sd = scoreDay(c.S.data.days[SAT], V);
+  eq('주말 하루 채점: 13항목 + 음주 1 = 14번 누름 → 만점 50.6, 100점', [taps, r2(sd.max), r2(sd.pct), sd.filled, sd.count], [14, 50.6, 100, 13, 13]);
+} catch (e) {
+  skip++; line('v2027-daytypes 파일을 읽을 수 없어 건너뜀 (앱 폴더만 연 경우 정상)', '-', String(e.message || e), '건너뜀', 'skip');
 }
 
 const sum = document.getElementById('summary');

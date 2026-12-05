@@ -1,6 +1,7 @@
 // 사명서 버전 정의: 형식 맞추기, 저장 전 검사, 가져오기 읽기·합치기 (순수 함수)
 import { clone, fmt2 } from './format.js';
 import { DEFAULT_PEN, applyAuto } from './scoring.js';
+import { presetInto, tidyDayTypes } from './daytypes.js';
 
 export const APP_ID = 'jagyeongmun';
 export const SCHEMA = 1;
@@ -62,6 +63,8 @@ export function normalizeVersion(src) {
     if (Array.isArray(V.categories)) V.categories = V.categories.filter((c) => c && c.id != null).map((c) => ({ ...c, id: String(c.id), n: String(c.n ?? '') }));
     else delete V.categories;
   }
+  // v1.9 날 유형별 채점(선택). 형식이 틀리면 없는 것으로 본다.
+  if (V.dayTypes !== undefined && !(V.dayTypes && typeof V.dayTypes === 'object' && V.dayTypes.types && typeof V.dayTypes.types === 'object')) delete V.dayTypes;
   V.passive = (Array.isArray(V.passive) ? V.passive : []).map((g) => ({ ...g, rules: Array.isArray(g.rules) ? g.rules : [] }));
   // 사명서 본문(선택). 없으면 기능을 숨긴다.
   if (V.creed && typeof V.creed === 'object') V.creed = { title: String(V.creed.title ?? ''), text: String(V.creed.text ?? '') };
@@ -136,7 +139,7 @@ export function editorSums(V) {
 export function finalizeVersion(draft, { id, created, from }) {
   const V = normalizeVersion(draft);
   V.id = id; V.created = created; V.from = from ?? null;
-  return V;
+  return tidyDayTypes(V);
 }
 
 // 기록이 쓰는 버전이나 현재 버전은 지울 수 없다
@@ -236,9 +239,11 @@ export function planMerge(existing, inc) {
 
 // v1.7: 현재 버전이 바뀌면 오늘 기록의 버전도 새 것으로(입력값 m·b·bs·bt·p 등은 그대로 둔다).
 // 바꿀 필요가 없으면 null. 같은 id 항목은 그대로 이어지고, 새 버전에 없는 id는 남지만 채점에 안 쓰인다.
+// v1.9: 새 버전의 dayTypes로 그날 유형 프리셋을 다시 적용한다(dayTypes가 없으면 프리셋 "–"만 걷힘).
+// 오늘 기록에만 쓴다. 지난 날은 사용자가 그날 유형 칩을 누르기 전에는 건드리지 않는다.
 export const RETAG_MSG = '오늘 기록도 새 기준으로 바꿨습니다. 같은 항목의 표시는 그대로입니다.';
 export function retagDay(d, V) {
   if (!d || !V || d.v === V.id) return null;
-  const nd = clone(d); nd.v = V.id; applyAuto(nd, V);
+  const nd = clone(d); nd.v = V.id; presetInto(nd, V); applyAuto(nd, V);
   return nd;
 }
